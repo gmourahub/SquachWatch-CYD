@@ -56,6 +56,7 @@ bool read(uint16_t& x, uint16_t& y) {
     if ((int32_t)(now - s_nextTry) >= 0) {
         uint8_t r[REPORT_LEN];
         if (readRegs(REG_REPORT, r, sizeof r)) {
+            s_nextTry = now;   // keeps up with millis(): 25 days behind, the test above turns false
             // The chip holds a report until it is acknowledged.
             Wire.beginTransmission(ADDR);
             Wire.write((uint8_t)(REG_REPORT >> 8));
