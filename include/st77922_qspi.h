@@ -18,12 +18,31 @@
 //
 // Only ever called from one task at a time: the push task owns the bus while
 // a frame goes out, and the direct draws take FramePush::busLock() first.
+//
+// The Waveshare ESP32-S3-Touch-AMOLED-1.75 (WS_AMOLED_175) comes through here
+// too: its CO5300 speaks the same wire protocol, so only the pins, the
+// initialisation and the window's place on the glass differ. The glass is a
+// 466x466 circle; the app gets the 240x320 in the middle of it, whose corners
+// are 200 px from the centre and so all inside. See docs/WAVESHARE-AMOLED-175.md.
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
 
 namespace St77922 {
 
+#if defined(WS_AMOLED_175)
+static const int16_t PANEL_W = 240;   // the app's window on the glass, portrait
+static const int16_t PANEL_H = 320;
+static const int16_t GLASS_W = 466, GLASS_H = 466;
+// Where that window starts on the glass. Even, both: the CO5300 takes its
+// pixels in pairs, so the true middle (113, 73) is a pixel off on purpose.
+static const int16_t WINDOW_X = 112, WINDOW_Y = 72;
+
+// Pins, from the board's schematic and Waveshare's pin_config.h.
+static const int IO_SCLK = 38, IO_D0 = 4, IO_D1 = 5, IO_D2 = 6, IO_D3 = 7;
+static const int IO_CS   = 12;
+static const int IO_RST  = 39;
+#else
 static const int16_t PANEL_W = 320;   // the panel's own frame, portrait
 static const int16_t PANEL_H = 480;
 
@@ -33,6 +52,7 @@ static const int16_t PANEL_H = 480;
 static const int IO_SCLK = 12, IO_D0 = 11, IO_D1 = 13, IO_D2 = 14, IO_D3 = 9;
 static const int IO_CS   = 10;
 static const int IO_BL   = 41;       // through a BSS138: HIGH is on
+#endif
 
 // The largest single transfer, in pixels: under the driver's 64 KB DMA cap.
 static const size_t MAX_PIXELS = 0x4000;
@@ -72,6 +92,11 @@ void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t rgb565);
 // Display inversion on or off: the panel's 0x21 / 0x20.
 void invert(bool on);
 
+#if defined(WS_AMOLED_175)
+// An AMOLED has no backlight: 0..255 goes to the panel's own brightness
+// register, on the bus the frames use. Takes FramePush::busLock() itself.
+void brightness(uint8_t level);
+#endif
 
 // One RGB565 colour as the panel wants it in memory: high byte first.
 inline uint16_t wire(uint16_t rgb565) { return (uint16_t)((rgb565 << 8) | (rgb565 >> 8)); }

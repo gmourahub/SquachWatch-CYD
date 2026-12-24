@@ -116,6 +116,12 @@ bool SdLog::begin() {
 #if defined(TWATCH_S3) || (defined(SQW_SMALL) && !defined(CARDPUTER_ADV))   // the Cardputer's slot: see below
     return false;   // no card slot; GPIO19/20 are the S3's USB pins
 #endif
+#if defined(WS_AMOLED_175)
+    // A slot (SDMMC, CLK 2 / CMD 1 / D0 3), not brought up yet. It must not
+    // fall through: the default pins below are 5, a data line of this panel,
+    // and 19, the S3's USB.
+    return false;
+#endif
 #if defined(CROWPANEL7)
     // A slot, but not brought up in this port: it shares GPIO 4/5/6 with the
     // I2S amplifier behind a switch on the board (K1), and the tested unit

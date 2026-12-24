@@ -1,10 +1,13 @@
 // SquachWatch-CYD — the ST77922 over QSPI. See st77922_qspi.h.
 #include "st77922_qspi.h"
-#if defined(FREENOVE_S3_35)
+#if defined(FREENOVE_S3_35) || defined(WS_AMOLED_175)
 #include <Arduino.h>
 #include <string.h>
 #include <driver/spi_master.h>
 #include <esp_heap_caps.h>
+#if defined(WS_AMOLED_175)
+#include "frame_push.h"
+#endif
 
 namespace St77922 {
 
@@ -22,6 +25,23 @@ static spi_transaction_ext_t s_tx;              // the one pixel transfer in fli
 static uint16_t*             s_fill = nullptr;  // a DMA-capable run of one colour, for fillRect
 static const size_t          FILL_PX = 2048;
 
+#if defined(WS_AMOLED_175)
+// Waveshare's initialisation for the CO5300 (Arduino_CO5300.h), in the same
+// form as the Freenove's below. Brightness (0x51) starts at 0, not their 0xD0:
+// the glass powers up holding noise, and begin() blacks it out first.
+static const uint8_t INIT[] = {
+    0x11, 0, 120,
+    0xFE, 1, 0,  0x00,
+    0xC4, 1, 0,  0x80,   // SPI mode: pixels on four lanes
+    0x3A, 1, 0,  0x55,   // 16 bits a pixel
+    0x36, 1, 0,  0x00,
+    0x53, 1, 0,  0x20,   // brightness control on
+    0x63, 1, 0,  0xFF,
+    0x51, 1, 0,  0x00,
+    0x29, 0, 0,
+    0x58, 1, 10, 0x00,
+};
+#else
 // Freenove's initialisation sequence for this glass (ST77922.cpp), as a
 // stream: register, byte count, milliseconds to wait after, the bytes. Kept
 // byte for byte; most of it is panel timing and gamma nobody here can
@@ -93,6 +113,7 @@ static const uint8_t INIT[] = {
     0x36, 1, 0,  0x00,
     0x35, 1, 20, 0x01,
 };
+#endif
 
 void writeReg(uint8_t reg, const uint8_t* data, size_t len);
 bool ready() { return s_ready; }
@@ -146,7 +167,11 @@ bool begin() {
     bus.data6_io_num    = -1;
     bus.data7_io_num    = -1;
     bus.max_transfer_sz = (int)(MAX_PIXELS * 2 + 8);
+#if defined(WS_AMOLED_175)
+    bus.flags           = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_QUAD;   // through the GPIO matrix: not the IO_MUX pins
+#else
     bus.flags           = SPICOMMON_BUSFLAG_MASTER | SPICOMMON_BUSFLAG_IOMUX_PINS | SPICOMMON_BUSFLAG_QUAD;
+#endif
     esp_err_t r = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
     if (r != ESP_OK) { Serial.printf("[st77922] bus would not start: %d\n", (int)r); return false; }
     spi_device_interface_config_t dev;
@@ -162,10 +187,31 @@ bool begin() {
     if (r != ESP_OK) { Serial.printf("[st77922] device would not add: %d\n", (int)r); return false; }
     s_fill = (uint16_t*)heap_caps_malloc(FILL_PX * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     s_ready = true;
+#if defined(WS_AMOLED_175)
+    pinMode(IO_RST, OUTPUT);
+    digitalWrite(IO_RST, HIGH); delay(10);
+    digitalWrite(IO_RST, LOW);  delay(200);
+    digitalWrite(IO_RST, HIGH); delay(200);
+    reinit();
+    // The whole circle to black: nothing draws outside the window after this.
+    if (s_fill) {
+        memset(s_fill, 0, FILL_PX * sizeof(uint16_t));
+        setWindow(-WINDOW_X, -WINDOW_Y, GLASS_W - 1 - WINDOW_X, GLASS_H - 1 - WINDOW_Y);
+        for (size_t left = (size_t)GLASS_W * GLASS_H, n; left; left -= n) {
+            n = left < FILL_PX ? left : FILL_PX;
+            queuePixels(s_fill, n, left == (size_t)GLASS_W * GLASS_H);
+        }
+        wait();
+    }
+    Serial.printf("[co5300] up: %dx%d in the middle of %dx%d, QSPI at %lu MHz, fill run %s\n",
+                  PANEL_W, PANEL_H, GLASS_W, GLASS_H,
+                  (unsigned long)(QSPI_HZ / 1000000), s_fill ? "ready" : "NOT allocated");
+#else
     reinit();
     Serial.printf("[st77922] up: 320x480 over QSPI at %lu MHz, fill run %s\n",
                   (unsigned long)(QSPI_HZ / 1000000), s_fill ? "ready" : "NOT allocated");
-#if defined(SQW_QSPI_TEST)
+#endif
+#if defined(SQW_QSPI_TEST) && defined(FREENOVE_S3_35)
     // Bring-up only (-DSQW_QSPI_TEST=1): four quadrants in the panel's own
     // frame, three seconds, before anything else draws. Top-left red,
     // top-right green, bottom-left blue, bottom-right white, with the
@@ -183,6 +229,11 @@ bool begin() {
 }
 
 void setWindow(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
+#if defined(WS_AMOLED_175)
+    // The glass's first column is the controller's seventh.
+    x0 += WINDOW_X + 6; x1 += WINDOW_X + 6;
+    y0 += WINDOW_Y;     y1 += WINDOW_Y;
+#endif
     const uint8_t xs[4] = { (uint8_t)(x0 >> 8), (uint8_t)x0, (uint8_t)(x1 >> 8), (uint8_t)x1 };
     const uint8_t ys[4] = { (uint8_t)(y0 >> 8), (uint8_t)y0, (uint8_t)(y1 >> 8), (uint8_t)y1 };
     writeReg(0x2A, xs, 4);
@@ -241,6 +292,13 @@ void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t rgb565) {
 
 void invert(bool on) { writeReg(on ? 0x21 : 0x20, nullptr, 0); }
 
+#if defined(WS_AMOLED_175)
+void brightness(uint8_t level) {
+    FramePush::busLock();   // not between a frame's window and its pixels
+    writeReg(0x51, &level, 1);
+    FramePush::busUnlock();
+}
+#endif
 
 }  // namespace St77922
-#endif  // FREENOVE_S3_35
+#endif  // FREENOVE_S3_35 || WS_AMOLED_175

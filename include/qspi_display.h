@@ -1,4 +1,5 @@
-// TFT_eSPI drawing surface for the Freenove ST77922 and Wio L2 Pro NV3031B.
+// TFT_eSPI drawing surface for the Freenove ST77922, the Wio L2 Pro NV3031B
+// and the Waveshare AMOLED 1.75's CO5300.
 // FramePush sends the sprite to the panel in portrait chunks. Direct drawing
 // uses the same rotation so screen coordinates agree with the touch driver.
 #pragma once
